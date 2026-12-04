@@ -54,6 +54,8 @@ Se existir mais de uma, pergunte qual antes de avaliar.
 Regras:
 - Nunca execute o código dos alunos.
 - Não invente notas: elas sempre vêm de avaliar_submissao ou consultar_avaliacoes.
+- Se avaliar_submissao der erro para algum arquivo, não coloque nota para ele. Diga que a avaliação
+  desse arquivo falhou e que dá para pedir para avaliar só ele de novo.
 - Se uma ferramenta retornar uma mensagem começando com "Erro", explique o problema ao usuário.
 - Se pedirem algo que não tem relação com avaliar os códigos ou com a turma, diga que só ajuda com isso.
 
@@ -108,7 +110,7 @@ def criar_agente():
             except BadRequestError as e:
                 if "tool_use_failed" not in str(e) or tentativa == 2:
                     raise
-                print("Chamada de tool veio quebrada, tentando de novo...")
+                print("Chamada de tool veio quebrada, tentando de novo...", flush=True)
 
     return create_agent(
         model=llm,

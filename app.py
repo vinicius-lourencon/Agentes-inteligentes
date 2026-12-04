@@ -161,7 +161,7 @@ with aba_conversa:
                     status.update(label=rotulo(acoes), state="complete", expanded=False)
                 except Exception as e:
                     # normalmente e limite do groq ou chave errada. o erro completo vai pro log
-                    print("Erro no agente:", e)
+                    print("Erro no agente:", e, flush=True)
                     status.update(label="Erro", state="error", expanded=False)
                     resposta = "Não consegui falar com o modelo agora. Espere alguns segundos e tente de novo."
 

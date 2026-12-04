@@ -47,8 +47,9 @@ Regras:
 - Não tire ponto por diferença de estilo (nome de variável, texto do input, mensagens extras etc).
 - Preste atenção em erros como: ordem das operações (a + b / 2 não é média),
   usar > no lugar de >=, usar int quando o valor pode ter casa decimal.
-- Se tiver erro de sintaxe, o programa não roda. Desconte nos critérios que dependem
-  da parte com erro e cite o erro na justificativa.
+- Se tiver erro de sintaxe, o programa não roda. Desconte no critério da parte que tem o erro
+  e na exibição do resultado, mas continue pontuando normalmente as partes que estão corretas.
+  Cite o erro na justificativa.
 - O feedback deve ser curto, falando o que o aluno acertou e o que precisa corrigir.
 """
 
@@ -197,16 +198,21 @@ def avaliar_submissao(arquivo: str, atividade: str, runtime: ToolRuntime[Context
         f"CÓDIGO DO ALUNO ({arquivo}):\n{codigo}\n\n"
         f"VERIFICAÇÃO DE SINTAXE: {'erro na ' + sintaxe if sintaxe else 'sem erros'}"
     )
-
     # chamada separada so pra avaliar, com pouco texto. se o agente principal avaliasse
-    # direto, o historico da conversa crescia e estourava o limite do groq
-    try:
-        with trava_modelo:
-            resultado = modelo_avaliador().invoke([("system", PROMPT_AVALIADOR), ("user", mensagem)])
-    except Exception as e:
-        print("Erro ao avaliar", arquivo, e)
-        return f"Erro: não foi possível avaliar {arquivo} agora. Tente novamente em alguns segundos."
+    # direto, o historico da conversa crescia e estourava o limite do groq.
+    # se falhar tenta mais uma vez antes de desistir
+    resultado = None
+    for tentativa in range(2):
+        try:
+            with trava_modelo:
+                resultado = modelo_avaliador().invoke([("system", PROMPT_AVALIADOR), ("user", mensagem)])
+            break
+        except Exception as e:
+            # flush pra aparecer na hora no log do render
+            print("Erro ao avaliar", arquivo, e, flush=True)
 
+    if resultado is None:
+        return f"Erro: não foi possível avaliar {arquivo} agora. Tente novamente em alguns segundos."
     # nao confio 100% no modelo: corta pontuacao acima do maximo e eu mesmo somo a nota
     criterios = []
     for c in resultado.criterios:
