@@ -1,6 +1,7 @@
 from dotenv import load_dotenv
 from langchain.agents import create_agent
-from langchain.agents.middleware import before_model  
+from groq import BadRequestError
+from langchain.agents.middleware import before_model, wrap_model_call 
 from langchain_core.messages import RemoveMessage, trim_messages  
 from langchain_core.messages.utils import count_tokens_approximately  
 from langchain_groq import ChatGroq
@@ -36,7 +37,7 @@ Como agir em cada caso:
    Não precisa listar os arquivos antes.
 
 3. Pedido para avaliar todas as submissões: use listar_arquivos e depois chame avaliar_submissao
-   para cada arquivo .py da lista. Não pule nenhum.
+   para cada arquivo .py da lista, todas de uma vez na mesma resposta. Não pule nenhum.
 
 4. Perguntas sobre avaliações já feitas (por que perdeu ponto, qual foi a nota, quem errou tal coisa):
    use consultar_avaliacoes. Não avalie de novo. Só avalie de novo se o usuário pedir para reavaliar.
@@ -91,11 +92,29 @@ def criar_agente():
     # reasoning_effort low gasta menos tokens, o agente principal so decide qual tool chamar
     llm = ChatGroq(model=MODELO, temperature=0, reasoning_effort="low", max_retries=6)
 
+    # copia com um pouco de temperatura, so usada quando a chamada de tool vem quebrada
+    # (com temperature 0 ele tende a gerar o mesmo json quebrado de novo)
+    llm_reserva = ChatGroq(model=MODELO, temperature=0.4, reasoning_effort="low", max_retries=6)
+
+    # as vezes o gpt-oss gera a chamada da tool com o json quebrado e o groq devolve
+    # erro 400 (tool_use_failed). isso derrubava o "avalie todas" no meio, entao tenta de novo
+    @wrap_model_call
+    def repetir_tool_quebrada(request, handler):
+        for tentativa in range(3):
+            try:
+                if tentativa == 0:
+                    return handler(request)
+                return handler(request.override(model=llm_reserva))
+            except BadRequestError as e:
+                if "tool_use_failed" not in str(e) or tentativa == 2:
+                    raise
+                print("Chamada de tool veio quebrada, tentando de novo...")
+
     return create_agent(
         model=llm,
         tools=ferramentas,
         system_prompt=SYSTEM_PROMPT,
-        middleware=[cortar_historico],
+        middleware=[cortar_historico, repetir_tool_quebrada],
         context_schema=Contexto,
         checkpointer=InMemorySaver(),
     )
