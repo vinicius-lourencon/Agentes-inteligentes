@@ -1,12 +1,19 @@
 from dotenv import load_dotenv
 from langchain.agents import create_agent
+from langchain.agents.middleware import before_model  
+from langchain_core.messages import RemoveMessage, trim_messages  
+from langchain_core.messages.utils import count_tokens_approximately  
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph.message import REMOVE_ALL_MESSAGES  
 
 from ferramentas import ferramentas, Contexto, MODELO
 
 # carrega a GROQ_API_KEY do .env (no render ela vem das variaveis de ambiente)
 load_dotenv()
+
+# tamanho maximo (aproximado, em tokens) do historico mandado pro modelo
+LIMITE_HISTORICO = 3000
 
 SYSTEM_PROMPT = """
 Você é um assistente de professores que avalia programas Python feitos por alunos.
@@ -52,8 +59,33 @@ Regras:
 Formato da resposta:
 - Avaliação de um arquivo: nota final, uma tabela com critério, pontuação e justificativa, e o feedback.
 - Avaliação de vários arquivos: uma tabela com arquivo, nota e um resumo curto do principal erro.
+- Avaliação de vários arquivos: uma tabela com arquivo, nota e um resumo curto do principal erro.
+  Os detalhes de cada aluno ficam na aba Notas, então não repita tudo.
 """
 
+# o groq gratuito aceita poucos tokens por minuto, entao antes de cada chamada do modelo
+# o historico e cortado e so as mensagens mais recentes vao junto.
+# nao perde nada importante pq as avaliacoes ficam salvas e o agente consulta com consultar_avaliacoes
+@before_model
+def cortar_historico(state, runtime):
+    mensagens = state["messages"]
+    if count_tokens_approximately(mensagens) <= LIMITE_HISTORICO:
+        return None
+
+    cortadas = trim_messages(
+        mensagens,
+        strategy="last",
+        token_counter=count_tokens_approximately,
+        max_tokens=LIMITE_HISTORICO,
+        start_on="human",
+    )
+
+    # se so a pergunta atual ja passa do limite, mantem ela inteira (senao o modelo fica sem nada)
+    if not cortadas:
+        ultima_pergunta = max(i for i, m in enumerate(mensagens) if m.type == "human")
+        cortadas = mensagens[ultima_pergunta:]
+
+    return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *cortadas]}
 
 def criar_agente():
     # reasoning_effort low gasta menos tokens, o agente principal so decide qual tool chamar
@@ -63,6 +95,7 @@ def criar_agente():
         model=llm,
         tools=ferramentas,
         system_prompt=SYSTEM_PROMPT,
+        middleware=[cortar_historico],
         context_schema=Contexto,
         checkpointer=InMemorySaver(),
     )
